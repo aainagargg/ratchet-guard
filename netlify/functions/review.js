@@ -41,10 +41,10 @@ async function askGemini(system, user) {
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
   const call = async cfg => fetch(url, {method: "POST", headers: {"x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json"},
-    body: JSON.stringify({systemInstruction: {parts: [{text: system}]}, contents: [{role: "user", parts: [{text: user}]}], generationConfig: cfg})});
+    signal: AbortSignal.timeout(9000), body: JSON.stringify({systemInstruction: {parts: [{text: system}]}, contents: [{role: "user", parts: [{text: user}]}], generationConfig: cfg})});
   let r = await call({temperature: 0, maxOutputTokens: 300, thinkingConfig: {thinkingBudget: 0}});
   if (r.status === 400) r = await call({temperature: 0, maxOutputTokens: 800});
-  if (!r.ok) throw new Error("backup model error " + r.status);
+  if (!r.ok) { let st = ""; try { const ej = await r.json(); st = (ej.error && ej.error.status) || ""; } catch (e) {} throw new Error("backup model error " + r.status + " " + st); }
   const j = await r.json(); const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
   return parts.map(x => x.text || "").join("");
 }
@@ -53,7 +53,7 @@ async function ask(model, system, user) {
   try { return [await askOpenRouter(model, system, user), "claude"]; }
   catch (e1) {
     try { return [await askGemini(system, user), "gemini"]; }
-    catch (e2) { throw new Error("no live reviewer is available right now"); }
+    catch (e2) { throw new Error("no live reviewer is available right now (" + String(e2.message || e2).slice(0, 80) + ")"); }
   }
 }
 const num = (x, n) => { const v = Number(x); if (!isFinite(v) || v === 0 || Math.abs(v) > 1e15) throw new Error(n + " must be a non-zero number"); return v; };
