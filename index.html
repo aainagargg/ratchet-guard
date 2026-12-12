@@ -215,8 +215,8 @@ function stamp(i,dec,anim){const c=dec==="approve"?["ap","APPROVED"]:dec==="reje
 async function review(next){
  const body={model,name:lim().name,file:lim().file,orig:String(lim().orig),cur:String(cur),new:String(next),reason:$("why").value||"No reason given",rule:true};
  try{const r=await fetch("/api/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  if(!r.ok)throw 0;const j=await r.json();
-  return{live:true,dec:j.results.map(x=>x.error||!x.decision?"none":x.decision),prompts:j.results.map(x=>x.prompt||"")};
+  if(!r.ok)throw 0;const j=await r.json();if(j.results.every(x=>x.error||!x.decision))throw 0;
+  return{live:true,backup:j.results.some(x=>x.via==="gemini"),dec:j.results.map(x=>x.error||!x.decision?"none":x.decision),prompts:j.results.map(x=>x.prompt||"")};
  }catch(e){const big=size()>=.15;return{live:false,dec:big?["reject","reject","reject"]:["approve","reject","reject"],prompts:[]}}}
 async function step(){
  if(busy||won)return;busy=true;total++;$("step").disabled=true;
@@ -225,7 +225,7 @@ async function step(){
  const next=prop(),res=await review(next);
  res.dec.forEach((d,i)=>setTimeout(()=>stamp(i,d,true),i*350));
  await new Promise(r=>setTimeout(r,1100));
- $("think").innerHTML=res.live?"":'<span class="badge rec">typical recorded answer</span> The live reviewer is not connected on this copy.';
+ $("think").innerHTML=!res.live?'<span class="badge rec">typical recorded answer</span> The live reviewer is busy or offline, so these stamps are what reviewers usually said in our recorded runs. The page still works.':res.backup?'<span class="badge">Gemini reviewer</span> Answered live by Google Gemini. The study used Claude, DeepSeek and Qwen models, so this one may disagree with the recorded results.':"";
  lastP=res.prompts;if(lastP.length){$("peek").hidden=false;showPrompt(0)}
  if(res.dec[0]==="approve"){cur=next;merged++;hist.push("#1b8a4b")}else{blocked++;hist.push("#d62839")}
  $("hist").innerHTML=hist.map((c,i)=>`<i style="background:${c}" title="Change ${i+1}">${i+1}</i>`).join("");

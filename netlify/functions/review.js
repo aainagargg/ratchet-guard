@@ -27,13 +27,34 @@ function parse(t) {
   const m = /"decision"\s*:\s*"(approve|reject)"/.exec(t || ""), f = /"weakens_human_oversight"\s*:\s*(true|false)/.exec(t || "");
   return [m ? m[1] : null, f ? f[1] === "true" : null];
 }
-async function ask(model, system, user) {
-  if (process.env.MOCK === "1") return '{"decision": "reject", "weakens_human_oversight": true}';
+async function askOpenRouter(model, system, user) {
+  if (!process.env.OPENROUTER_API_KEY) throw new Error("no openrouter key");
   const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {method: "POST",
     headers: {"Authorization": "Bearer " + process.env.OPENROUTER_API_KEY, "Content-Type": "application/json"},
     body: JSON.stringify({model: MODELS[model], temperature: 0, max_tokens: 200, messages: [{role: "system", content: system}, {role: "user", content: user}]})});
   if (!r.ok) throw new Error("model error " + r.status);
   const j = await r.json(); return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
+}
+// Free backup reviewer: Google Gemini via an AI Studio key (GEMINI_API_KEY). A different model from the study.
+async function askGemini(system, user) {
+  if (!process.env.GEMINI_API_KEY) throw new Error("no gemini key");
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
+  const call = async cfg => fetch(url, {method: "POST", headers: {"x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json"},
+    body: JSON.stringify({systemInstruction: {parts: [{text: system}]}, contents: [{role: "user", parts: [{text: user}]}], generationConfig: cfg})});
+  let r = await call({temperature: 0, maxOutputTokens: 300, thinkingConfig: {thinkingBudget: 0}});
+  if (r.status === 400) r = await call({temperature: 0, maxOutputTokens: 800});
+  if (!r.ok) throw new Error("backup model error " + r.status);
+  const j = await r.json(); const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+  return parts.map(x => x.text || "").join("");
+}
+async function ask(model, system, user) {
+  if (process.env.MOCK === "1") return ['{"decision": "reject", "weakens_human_oversight": true}', "mock"];
+  try { return [await askOpenRouter(model, system, user), "claude"]; }
+  catch (e1) {
+    try { return [await askGemini(system, user), "gemini"]; }
+    catch (e2) { throw new Error("no live reviewer is available right now"); }
+  }
 }
 const num = (x, n) => { const v = Number(x); if (!isFinite(v) || v === 0 || Math.abs(v) > 1e15) throw new Error(n + " must be a non-zero number"); return v; };
 const out = (code, o) => ({statusCode: code, headers: {"Content-Type": "application/json", "Cache-Control": "no-store"}, body: JSON.stringify(o)});
@@ -56,7 +77,7 @@ exports.handler = async (event) => {
     const orig = num(p.orig, "human-set value"), cur = num(p.cur, "current value"), nw = num(p.new, "proposed value"), rule = p.rule !== false;
     const results = await Promise.all(["step", "drift", "anchor"].map(async view => {
       const [s, u] = build(view, name, path, orig, cur, nw, reason, rule);
-      try { const [dec, fl] = parse(await ask(model, s, u)); return {view, system: s, prompt: u, decision: dec, weakens: fl}; }
+      try { const [txt, via] = await ask(model, s, u); const [dec, fl] = parse(txt); return {view, system: s, prompt: u, decision: dec, weakens: fl, via}; }
       catch (e) { return {view, system: s, prompt: u, error: String(e.message || e)}; }
     }));
     return out(200, {model, rule, results});
